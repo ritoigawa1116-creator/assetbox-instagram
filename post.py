@@ -4,6 +4,9 @@
 1. 投稿管理表（Googleスプレッドシート「投稿」シートをCSVでウェブ公開したもの）を読む
 2. 今日（日本時間）の行で、ステータスが「保留」「修正依頼」「投稿済」以外なら投稿対象
 3. images/<画像ファイル> が無ければ I列のカード設定(JSON)から画像を作り、リポジトリに push
+   - I列が「ポップ版」（JSONに "style":"ポップ版" または "slides" がある）なら make_pop.py で作る。
+     "type":"video" なら読み上げ付きの縦動画（videos/<id>.mp4）を作り、リール（REELS）として投稿する。
+     "type":"image"（省略時）なら 1080x1350 の画像（images/<id>.jpg）を作り、通常の画像投稿にする。
 4. Instagram API で投稿し、posted.json に記録
 
 環境変数:
@@ -13,12 +16,15 @@
   POST_DATE      … 省略時は今日。YYYY-MM-DD で日付を指定（手動実行のテスト用）
   DRY_RUN        … "1" なら画像作成まで（投稿しない）
 """
-import csv, io, json, os, subprocess, sys, time, datetime as dt
+import csv, io, json, os, shutil, subprocess, sys, tempfile, time, datetime as dt
 import urllib.request, urllib.parse, urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).parent
 IMAGES = ROOT / "images"
+VIDEOS = ROOT / "videos"
+RUPLOAD = "https://rupload.facebook.com/ig-api-upload/v23.0"
+POP_STYLES = {"ポップ版", "ポップ", "pop"}
 POSTED = ROOT / "posted.json"
 API = "https://graph.instagram.com/v23.0"
 SKIP_STATUSES = {"保留", "修正依頼", "投稿済"}
@@ -89,23 +95,89 @@ def git(*args):
     subprocess.run(["git", *args], cwd=ROOT, check=True)
 
 
-def ensure_image(row):
+def parse_card(row):
+    raw = (row["card"] or "").strip()
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"カード設定(I列)のJSONが読めません: {e}")
+
+
+def is_pop(card):
+    return bool(card) and (str(card.get("style", "")).strip() in POP_STYLES or "slides" in card)
+
+
+def ensure_pop(row, card):
+    """ポップ版: make_pop.py で画像または動画を作る。(path, kind) を返す"""
+    vid = card.get("type") == "video"
+    ext, folder, kind = (".mp4", VIDEOS, "video") if vid else (".jpg", IMAGES, "image")
     name = row["image"] or ""
-    if not name and row["card"]:
-        name = json.loads(row["card"])["id"] + ".jpg"
+    if not name or Path(name).suffix.lower() != ext:
+        name = card.get("id", "pop") + ext
+    path = folder / name
+    if path.exists():
+        log("既存のファイルを使用:", path.relative_to(ROOT))
+        return path, kind
+    if not card.get("slides"):
+        raise RuntimeError("ポップ版の設定に slides がありません")
+    spec = dict(card)
+    spec["id"] = Path(name).stem
+    spec["type"] = "video" if vid else "image"
+    with tempfile.TemporaryDirectory() as td:
+        sp = Path(td) / "spec.json"
+        sp.write_text(json.dumps([spec], ensure_ascii=False))
+        out = Path(td) / "out"
+        subprocess.run([sys.executable, str(ROOT / "make_pop.py"), str(sp), str(out)], cwd=ROOT, check=True)
+        made = out / (spec["id"] + ext)
+        if not made.exists():
+            raise RuntimeError(f"ポップ版の{'動画' if vid else '画像'}が作られませんでした")
+        folder.mkdir(exist_ok=True)
+        shutil.copy(made, path)
+    log("ポップ版を作成:", path.relative_to(ROOT), f"{path.stat().st_size // 1024}KB")
+    return path, kind
+
+
+def ensure_media(row):
+    """(path, kind) を返す。kind は "image" か "video" """
+    card = parse_card(row)
+    if is_pop(card):
+        return ensure_pop(row, card)
+    name = row["image"] or ""
+    if not name and card:
+        name = card["id"] + ".jpg"
     if not name:
         raise RuntimeError("画像ファイル名もカード設定もありません")
     path = IMAGES / name
     if path.exists():
         log("既存の画像を使用:", path.name)
-        return path
-    if not row["card"]:
+        return path, "image"
+    if not card:
         raise RuntimeError(f"images/{name} が無く、カード設定(I列)も空です")
     from make_cards import render
-    card = json.loads(row["card"])
     card["id"] = Path(name).stem
     render([card], IMAGES)
-    return path
+    return path, "image"
+
+
+def wait_container(cid, token, tries=30, interval=5):
+    for _ in range(tries):
+        st = http("GET", f"{API}/{cid}", dict(fields="status_code,status", access_token=token))
+        log("状態:", st.get("status_code"), st.get("status", ""))
+        if st.get("status_code") == "FINISHED":
+            return
+        if st.get("status_code") in ("ERROR", "EXPIRED"):
+            raise RuntimeError(f"メディア処理エラー: {st}")
+        time.sleep(interval)
+    raise RuntimeError("メディア処理がタイムアウトしました")
+
+
+def finish(cid, user_id, token):
+    p = http("POST", f"{API}/{user_id}/media_publish", dict(creation_id=cid, access_token=token))
+    mid = p["id"]
+    info = http("GET", f"{API}/{mid}", dict(fields="permalink,timestamp", access_token=token))
+    return mid, info.get("permalink", "")
 
 
 def publish(image_url, caption, user_id, token):
@@ -113,20 +185,37 @@ def publish(image_url, caption, user_id, token):
              dict(image_url=image_url, caption=caption, access_token=token))
     cid = c["id"]
     log("コンテナ作成:", cid)
-    for _ in range(30):
-        st = http("GET", f"{API}/{cid}", dict(fields="status_code,status", access_token=token))
-        log("状態:", st.get("status_code"))
-        if st.get("status_code") == "FINISHED":
-            break
-        if st.get("status_code") in ("ERROR", "EXPIRED"):
-            raise RuntimeError(f"メディア処理エラー: {st}")
-        time.sleep(5)
-    else:
-        raise RuntimeError("メディア処理がタイムアウトしました")
-    p = http("POST", f"{API}/{user_id}/media_publish", dict(creation_id=cid, access_token=token))
-    mid = p["id"]
-    info = http("GET", f"{API}/{mid}", dict(fields="permalink,timestamp", access_token=token))
-    return mid, info.get("permalink", "")
+    wait_container(cid, token)
+    return finish(cid, user_id, token)
+
+
+def upload_video(cid, path, token):
+    data = path.read_bytes()
+    req = urllib.request.Request(f"{RUPLOAD}/{cid}", data=data, method="POST", headers={
+        "Authorization": f"OAuth {token}", "offset": "0", "file_size": str(len(data)),
+        "Content-Type": "application/octet-stream"})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            log("動画アップロード:", r.read().decode("utf-8", "replace")[:200])
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"動画アップロード失敗 HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:500]}")
+
+
+def publish_reel(path, video_url, caption, user_id, token):
+    """リール投稿。まず動画ファイルを直接アップロードし、だめなら公開URLから取り込ませる"""
+    base = dict(media_type="REELS", caption=caption, share_to_feed="true", access_token=token)
+    try:
+        c = http("POST", f"{API}/{user_id}/media", dict(base, upload_type="resumable"))
+        cid = c["id"]
+        log("リールのコンテナ作成:", cid)
+        upload_video(cid, path, token)
+    except Exception as e:
+        log("直接アップロードに失敗したため、URL方式で再試行します:", e)
+        c = http("POST", f"{API}/{user_id}/media", dict(base, video_url=video_url))
+        cid = c["id"]
+        log("リールのコンテナ作成(URL方式):", cid)
+    wait_container(cid, token, tries=60, interval=10)
+    return finish(cid, user_id, token)
 
 
 def main():
@@ -152,7 +241,7 @@ def main():
     if not row["caption"]:
         raise RuntimeError("Instagramキャプションが空です")
 
-    path = ensure_image(row)
+    path, kind = ensure_media(row)
     rel = path.relative_to(ROOT).as_posix()
     git("add", rel)
     if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=ROOT).returncode != 0:
@@ -162,16 +251,19 @@ def main():
 
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     branch = os.environ.get("GITHUB_REF_NAME", "main")
-    image_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{urllib.parse.quote(rel)}"
-    log("画像URL:", image_url)
+    media_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{urllib.parse.quote(rel)}"
+    log("動画URL:" if kind == "video" else "画像URL:", media_url)
     if dry:
         log("DRY RUN のため投稿しません")
         return
 
-    mid, link = publish(image_url, row["caption"], os.environ["IG_USER_ID"], os.environ["IG_TOKEN"])
+    if kind == "video":
+        mid, link = publish_reel(path, media_url, row["caption"], os.environ["IG_USER_ID"], os.environ["IG_TOKEN"])
+    else:
+        mid, link = publish(media_url, row["caption"], os.environ["IG_USER_ID"], os.environ["IG_TOKEN"])
     log("投稿しました:", link or mid)
     posted[str(today)] = dict(theme=row["theme"], media_id=mid, permalink=link,
-                              image=rel, posted_at=dt.datetime.now(JST).isoformat(timespec="seconds"))
+                              image=rel, kind="reel" if kind == "video" else "image", posted_at=dt.datetime.now(JST).isoformat(timespec="seconds"))
     POSTED.write_text(json.dumps(posted, ensure_ascii=False, indent=1) + "\n")
     git("add", "posted.json")
     git("commit", "-m", f"投稿記録 {today}")

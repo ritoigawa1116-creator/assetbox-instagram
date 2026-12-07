@@ -23,7 +23,7 @@ concurrency:
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -31,11 +31,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: フォントとブラウザを準備
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: フォント・ブラウザ・動画ツールを準備
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq fonts-noto-cjk fonts-noto-cjk-extra > /dev/null
-          pip install -q playwright==1.47.0
+          sudo apt-get install -y -qq fonts-noto-cjk fonts-noto-cjk-extra ffmpeg > /dev/null
+          pip install -q playwright==1.47.0 numpy pillow pyopenjtalk
           python -m playwright install --with-deps chromium > /dev/null
 
       - name: 投稿
