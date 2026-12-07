@@ -23,7 +23,6 @@ from pathlib import Path
 ROOT = Path(__file__).parent
 IMAGES = ROOT / "images"
 VIDEOS = ROOT / "videos"
-RUPLOAD = "https://rupload.facebook.com/ig-api-upload/v23.0"
 POP_STYLES = {"ポップ版", "ポップ", "pop"}
 POSTED = ROOT / "posted.json"
 API = "https://graph.instagram.com/v23.0"
@@ -189,31 +188,12 @@ def publish(image_url, caption, user_id, token):
     return finish(cid, user_id, token)
 
 
-def upload_video(cid, path, token):
-    data = path.read_bytes()
-    req = urllib.request.Request(f"{RUPLOAD}/{cid}", data=data, method="POST", headers={
-        "Authorization": f"OAuth {token}", "offset": "0", "file_size": str(len(data)),
-        "Content-Type": "application/octet-stream"})
-    try:
-        with urllib.request.urlopen(req, timeout=300) as r:
-            log("動画アップロード:", r.read().decode("utf-8", "replace")[:200])
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"動画アップロード失敗 HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:500]}")
-
-
-def publish_reel(path, video_url, caption, user_id, token):
-    """リール投稿。まず動画ファイルを直接アップロードし、だめなら公開URLから取り込ませる"""
-    base = dict(media_type="REELS", caption=caption, share_to_feed="true", access_token=token)
-    try:
-        c = http("POST", f"{API}/{user_id}/media", dict(base, upload_type="resumable"))
-        cid = c["id"]
-        log("リールのコンテナ作成:", cid)
-        upload_video(cid, path, token)
-    except Exception as e:
-        log("直接アップロードに失敗したため、URL方式で再試行します:", e)
-        c = http("POST", f"{API}/{user_id}/media", dict(base, video_url=video_url))
-        cid = c["id"]
-        log("リールのコンテナ作成(URL方式):", cid)
+def publish_reel(video_url, caption, user_id, token):
+    """リール投稿（フィードにも表示）。動画は公開URL（raw.githubusercontent.com）から取り込ませる"""
+    c = http("POST", f"{API}/{user_id}/media", dict(media_type="REELS", video_url=video_url, caption=caption,
+                                                    share_to_feed="true", access_token=token))
+    cid = c["id"]
+    log("リールのコンテナ作成:", cid)
     wait_container(cid, token, tries=60, interval=10)
     return finish(cid, user_id, token)
 
@@ -258,7 +238,7 @@ def main():
         return
 
     if kind == "video":
-        mid, link = publish_reel(path, media_url, row["caption"], os.environ["IG_USER_ID"], os.environ["IG_TOKEN"])
+        mid, link = publish_reel(media_url, row["caption"], os.environ["IG_USER_ID"], os.environ["IG_TOKEN"])
     else:
         mid, link = publish(media_url, row["caption"], os.environ["IG_USER_ID"], os.environ["IG_TOKEN"])
     log("投稿しました:", link or mid)
