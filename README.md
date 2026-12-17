@@ -7,6 +7,7 @@
   - `"type":"image"` → 1080x1350 の画像（`images/<id>.jpg`）を通常投稿
   - `"type":"video"` → 読み上げ付き 1080x1920 の動画（`videos/<id>.mp4`）を**リール**として投稿（フィードにも表示）
   - 書式: `{"style":"ポップ版","id":"20_xxx","type":"video","slides":[{"tag":"…","title":"…<mark>強調</mark>","sub":"…","say":"読み上げ文","bg":"#fde3c7","svg":"<ouchi x=290 y=170 s=1.9 mood=happy/>"}]}`（詳しくは make_pop.py 冒頭）
+- リール動画は `reel/` の仕組み（短尺・アニメーション・自然な声）で前もって作り `videos/` に置きます（詳しくは reel/README.md）。
 - 投稿した記録は `posted.json` に残ります。
 - 失敗すると GitHub からメールが届きます。
 
