@@ -31,3 +31,17 @@ VOICE_DIR=$PWD/voices/<id> python3 reel/make_reel.py reel/specs/<id>.json out
 cp out/<id>.mp4 videos/<id>.mp4
 ```
 `sbv/`・`voices/`・`out/` はリポジトリに入れない。
+
+## 2026年12月29日からの変更（社長の承認済み）
+- **投稿は週4本すべてリール動画**（月・水・金・土）。静止画は作らない。
+- 動画は **`reel/make_reel2.py`**（動きを増やした第2版）で作る。`make_reel.py` は旧版として残す。
+  - 上にテーマの見出しを固定表示／ステップ（ひとつめ〜）のタブで今どこかを表示
+  - イラストは最初うすく置き、読み上げに合わせて1つずつ現れる（1枚に3〜6個のパーツで描くと、次々に出てにぎやかになる）
+  - 読み上げに合わせた大きな字幕。スライドに `"telop":"字幕1|字幕2"` を書けば字幕の文を指定できる（読み上げを かな で書いた語は、字幕では漢字にしたいときに使う）
+  - 吹き出しの文（sub）はカード下の帯に出て、説明が進むと点灯する
+  - 1枚目は最初のフレームから全部表示（つかみ）
+```bash
+PREVIEW=1 VOICE_DIR=$PWD/voices/<id> python3 reel/make_reel2.py reel/specs/<id>.json out   # _work/p*.png で確認
+VOICE_DIR=$PWD/voices/<id> python3 reel/make_reel2.py reel/specs/<id>.json out
+```
+- 音声合成の環境で `torch.jit` のエラーが出るときは `VIRTUAL_ENV=$PWD/sbv uv pip install "torch==2.8.0"` で直る。
