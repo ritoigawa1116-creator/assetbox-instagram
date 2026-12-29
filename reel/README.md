@@ -13,7 +13,7 @@
 - 短くした台本は `reel/specs/<id>.json` に保存する（投稿管理表のカード設定は触らない）。
 
 ## 声
-- Style-Bert-VITS2 の JVNV モデル **jvnv-M1-jp（男性）**、`LENGTH=0.92`。
+- Style-Bert-VITS2 の JVNV モデル **jvnv-M1-jp（男性）**。2026年12月29日から、落ち着いたナレーター風の設定（ゆっくり・少し低く・抑揚ひかえめ・「。」でひと呼吸）が sbv_synth.py の初期値。`LENGTH=` などは付けずに実行する。
 - ライセンス CC BY-SA 4.0。**キャプションの最後に次の1行を入れる**：
   `音声：Style-Bert-VITS2 JVNVモデル（CC BY-SA 4.0）`
 
@@ -24,7 +24,7 @@ pip install --break-system-packages uv
 uv venv -p 3.11 sbv
 VIRTUAL_ENV=$PWD/sbv uv pip install style-bert-vits2==2.5.0 soundfile "setuptools<81" "numpy<2" "transformers==4.44.2"
 # 2) 読み上げ（huggingface.co と *.hf.co への接続が必要）
-LENGTH=0.92 sbv/bin/python reel/sbv_synth.py reel/specs/<id>.json voices/<id> jvnv-M1-jp
+sbv/bin/python reel/sbv_synth.py reel/specs/<id>.json voices/<id> jvnv-M1-jp
 # 3) 動画（playwright, ffmpeg, numpy, pillow が必要）
 PREVIEW=1 VOICE_DIR=$PWD/voices/<id> python3 reel/make_reel.py reel/specs/<id>.json out   # 静止画で確認
 VOICE_DIR=$PWD/voices/<id> python3 reel/make_reel.py reel/specs/<id>.json out
@@ -45,3 +45,4 @@ PREVIEW=1 VOICE_DIR=$PWD/voices/<id> python3 reel/make_reel2.py reel/specs/<id>.
 VOICE_DIR=$PWD/voices/<id> python3 reel/make_reel2.py reel/specs/<id>.json out
 ```
 - 音声合成の環境で `torch.jit` のエラーが出るときは `VIRTUAL_ENV=$PWD/sbv uv pip install "torch==2.8.0"` で直る。
+- 声を落ち着いた設定にしたぶん読み上げが長くなるので、読み上げ（say）は全体で **約120字以内** を目安にする（動画20〜30秒、長くても35秒）。
